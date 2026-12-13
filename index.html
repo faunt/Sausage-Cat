@@ -592,7 +592,9 @@
 
 const CANVAS_W = 900;
 const CANVAS_H = 650;
-const GATE_MAX_HP = 150;  // was 300 - too easy to survive even with poor spelling
+// Gate: every baddie that reaches it does the same damage (a mounted pair counts as two), and each
+// level's gate holds a set number of baddies (LEVELS[i].gateBaddies) before it breaks.
+const BADDIE_GATE_DAMAGE = 10;
 const CAT_COST = 50;
 const SWORD_CAT_COST = 120;
 const CAT_RANGE = 120;
@@ -739,6 +741,7 @@ const LEVELS = [
         trackColor: "#8f8374",
         trackMarkColor: "rgba(255,255,255,0.22)",
         gateWidth: 80,
+        gateBaddies: 7, // baddies that can reach the gate before it breaks
         waypoints: [
             [-30, 360],
             [180, 360],
@@ -762,6 +765,7 @@ const LEVELS = [
         trackColor: "#caa866",
         trackMarkColor: "rgba(255,255,255,0.28)",
         gateWidth: 170,
+        gateBaddies: 5,
         waypoints: [
             [-30, 325],
             [150, 325],
@@ -783,6 +787,7 @@ const LEVELS = [
         trackColor: "#7b3042",
         trackMarkColor: "rgba(255,215,120,0.42)",
         gateWidth: 124,
+        gateBaddies: 3,
         waypoints: [
             [-30, 325],
             [130, 325],
@@ -903,7 +908,13 @@ let gameState = 'menu'; // menu, placing, playing, spelling, wavePrep, gameOver
 let currentLevel = null;
 let levelIndex = 0;
 let coins = 25; // starting coins
-let gateHp = GATE_MAX_HP;
+let gateMaxHp = BADDIE_GATE_DAMAGE;
+let gateHp = gateMaxHp;
+
+function resetGate() {
+    gateMaxHp = currentLevel.gateBaddies * BADDIE_GATE_DAMAGE;
+    gateHp = gateMaxHp;
+}
 let waveNum = 0;
 let cats = [];
 let enemies = [];
@@ -1025,7 +1036,7 @@ function drawTrack() {
     // Castle gate at the end of the track
     const gx = wp[wp.length-1][0];
     const gy = wp[wp.length-1][1];
-    const gatePercent = gateHp / GATE_MAX_HP;
+    const gatePercent = gateHp / gateMaxHp;
     const gateColor = gatePercent > 0.5 ? '#27ae60' : gatePercent > 0.2 ? '#f39c12' : '#e74c3c';
 
     if (castleGateSprite.complete && castleGateSprite.naturalWidth > 0) {
@@ -2191,10 +2202,10 @@ function update(dt) {
         // Reached end?
         if (enemy.distance >= trackTotalLength) {
             // Deal damage to gate
-            gateHp = Math.max(0, gateHp - enemy.hp);
-            // Rider also deals damage
+            gateHp = Math.max(0, gateHp - BADDIE_GATE_DAMAGE);
+            // A mounted rider is a second baddie reaching the gate
             if (enemy.rider) {
-                gateHp = Math.max(0, gateHp - enemy.rider.hp);
+                gateHp = Math.max(0, gateHp - BADDIE_GATE_DAMAGE);
             }
             spawnExplosion(enemy.x, enemy.y, 8, '#e74c3c');
             enemy.dead = true;
@@ -2882,7 +2893,7 @@ function showVictoryModal() {
             <div class="result-icon">&#127942;</div>
             <h2 style="color: #FFD700">You Win!</h2>
             <p>You beat all ${LEVELS.length} levels!</p>
-            <p>Gate HP remaining: ${gateHp}/${GATE_MAX_HP}</p>
+            <p>Gate HP remaining: ${gateHp}/${gateMaxHp}</p>
             <p>Cats placed: ${cats.length}</p>
             <br>
             <button class="btn-primary" onclick="showStartScreen()">Play Again</button>
@@ -2904,6 +2915,7 @@ function advanceToNextLevel() {
     waveActive = false;
     freeSpellAvailable = true;
     coins = LEVEL_START_COINS;
+    resetGate(); // each level has its own, fresh gate
     getLevelBackgroundSprite(currentLevel);
     setPageBackground(levelPageColor(currentLevel));
 
@@ -2916,6 +2928,7 @@ function advanceToNextLevel() {
             <h2>${currentLevel.name}</h2>
             <p><strong>${currentLevel.sceneName}</strong></p>
             <p>New track! You start with <strong>${coins} coins</strong> to buy cats.</p>
+            <p>This gate breaks if <strong>${currentLevel.gateBaddies} baddies</strong> get through!</p>
             <p>Your old cats have gone home.</p>
             <br>
             <button class="btn-primary" onclick="beginNewLevel()">Let's go!</button>
@@ -2959,7 +2972,7 @@ function startLevel(index) {
     cancelCelebration();
     pendingEnterAction = null;
     coins = LEVEL_START_COINS;
-    gateHp = GATE_MAX_HP;
+    resetGate();
     waveNum = 0;
     cats = [];
     enemies = [];
