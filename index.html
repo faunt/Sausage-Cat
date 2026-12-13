@@ -10,24 +10,27 @@
 
         body {
             font-family: 'Arial', sans-serif;
-            background: #2c3e50;
+            /* Page colour follows the current level (set from JS) so the game fills the screen */
+            background: #15192b;
+            transition: background-color 0.6s ease;
             display: flex;
             justify-content: center;
             align-items: center;
-            min-height: 100vh;
+            height: 100vh;
             overflow: hidden;
         }
 
+        /* The 900x650 game is scaled to fit the window with a CSS transform (see resizeCanvas) */
         #gameWrapper {
             position: relative;
+            flex: none;
             width: 900px;
             height: 650px;
+            transform-origin: center center;
         }
 
         canvas {
             display: block;
-            border-radius: 12px;
-            box-shadow: 0 8px 32px rgba(0,0,0,0.5);
         }
 
         /* HUD overlay */
@@ -123,7 +126,7 @@
         }
         .cat-shelf-btn:hover:not(:disabled) { transform: scale(1.05); }
         .cat-shelf-btn:disabled { opacity: 0.35; cursor: not-allowed; transform: none; }
-        .cat-shelf-btn .cat-head { display: block; margin: 0 auto 2px; }
+        .cat-shelf-btn .cat-head { display: block; margin: 0 auto 2px; transform: scaleX(-1); /* cats face left, towards the enemy */ }
         .cat-shelf-btn .cat-name { display: block; font-size: 10px; }
         .cat-shelf-btn .cat-cost { display: block; font-size: 10px; opacity: 0.8; }
         .cat-shelf-btn.locked {
@@ -137,6 +140,8 @@
             position: absolute;
             top: 0; left: 0; right: 0; bottom: 0;
             background: rgba(0,0,0,0.75);
+            /* Extend the dimming past the game edges so the level-coloured page darkens too */
+            box-shadow: 0 0 0 200vmax rgba(0,0,0,0.75);
             display: flex;
             justify-content: center;
             align-items: center;
@@ -247,6 +252,7 @@
         .modal-overlay.launch-overlay {
             padding: 0;
             background: #15192b;
+            box-shadow: 0 0 0 200vmax #15192b;
         }
 
         .modal.start-modal {
@@ -254,7 +260,7 @@
             height: 100%;
             max-width: none;
             padding: 0;
-            border-radius: 12px;
+            border-radius: 0;
             overflow: hidden;
             background: #15192b;
             text-align: left;
@@ -480,6 +486,74 @@
         /* Game over screen */
         .game-over h2 { color: #e74c3c; }
 
+        /* Negative coin balance */
+        .hud-box.negative { color: #ff7b7b; }
+
+        /* Wave / level celebration banner */
+        #banner {
+            position: absolute;
+            left: 0; right: 0;
+            top: 30%;
+            text-align: center;
+            z-index: 50;
+            pointer-events: none;
+            color: #fff;
+            text-shadow: 0 4px 16px rgba(0,0,0,0.7);
+        }
+        #banner .banner-title {
+            font-size: 3em;
+            font-weight: 900;
+            letter-spacing: 1px;
+            animation: bannerPop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+        }
+        #banner .banner-title.gold { color: #FFD700; }
+        #banner .banner-sub {
+            font-size: 1.4em;
+            font-weight: bold;
+            margin-top: 8px;
+        }
+        @keyframes bannerPop {
+            from { transform: scale(0.4); opacity: 0; }
+            to { transform: scale(1); opacity: 1; }
+        }
+
+        /* Year picker (shown over the launch screen) */
+        .year-picker-layer {
+            position: absolute;
+            inset: 0;
+            z-index: 5;
+            background: rgba(13, 18, 32, 0.82);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .year-card {
+            background: #fff;
+            border-radius: 20px;
+            padding: 28px 36px;
+            width: 420px;
+            text-align: center;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.4);
+            animation: modalPop 0.3s ease-out;
+        }
+        .year-card h2 { font-size: 1.6em; color: #2c3e50; margin-bottom: 6px; }
+        .year-card p { color: #666; margin: 6px 0; }
+        .year-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            margin-top: 18px;
+        }
+        .modal .year-btn {
+            margin: 0;
+            padding: 14px 0;
+            background: #fff3e6;
+            color: #FF8C42;
+            border: 3px solid #FF8C42;
+        }
+        .modal .year-btn:hover,
+        .modal .year-btn.selected { background: #FF8C42; color: #fff; }
+
         .hidden { display: none !important; }
     </style>
 </head>
@@ -488,11 +562,14 @@
 <div id="gameWrapper">
     <canvas id="gameCanvas" width="900" height="650"></canvas>
 
+    <!-- Wave / level celebration banner -->
+    <div id="banner" class="hidden"></div>
+
     <!-- HUD -->
     <div id="hud" class="hidden">
         <div class="hud-box" id="coinDisplay">Coins: 0</div>
         <div class="hud-box" id="waveDisplay">Wave 1</div>
-        <div class="hud-box" id="gateDisplay">Gate: 300 HP</div>
+        <div class="hud-box" id="gateDisplay">Gate: 150 HP</div>
         <button id="speedBtn" onclick="cycleSpeed()">2x</button>
     </div>
 
@@ -515,7 +592,9 @@
 
 const CANVAS_W = 900;
 const CANVAS_H = 650;
-const GATE_MAX_HP = 300;
+// Gate: every baddie that reaches it does the same damage (a mounted pair counts as two), and each
+// level's gate holds a set number of baddies (LEVELS[i].gateBaddies) before it breaks.
+const BADDIE_GATE_DAMAGE = 10;
 const CAT_COST = 50;
 const SWORD_CAT_COST = 120;
 const CAT_RANGE = 120;
@@ -526,6 +605,18 @@ const SWORD_CAT_DAMAGE = 3; // hits harder
 const SAUSAGE_SPEED = 250; // pixels per second
 const ENEMY_BASE_SPEED = 40; // pixels per second
 const TRACK_WIDTH = 40;
+
+// Coin economy
+const LEVEL_START_COINS = 100;  // every level starts with this many coins (two sausage cats)
+const COINS_PER_KILL = 0;       // popping baddies pays nothing - coins come from spelling
+const CORRECT_REWARD = 10;      // small reward for a correct spelling
+const WRONG_PENALTY = 50;       // meaningful penalty for a wrong spelling (balance may go negative)
+const CLUE_COST = 5;            // cost of each letter clue
+
+// Celebrations (real-time milliseconds, unaffected by game speed)
+const WAVE_CELEBRATION_MS = 2200;
+const LEVEL_CELEBRATION_MS = 2400;
+const BG_FADE_MS = 1800;
 
 // Royal Cat - throws crown frisbees, long range
 const ROYAL_CAT_RANGE = 150;
@@ -555,8 +646,8 @@ const CAT_TYPE_INFO = {
 };
 let peakCoins = 0; // highest coins ever held, used to reveal cats
 
-// Year 4 spelling words (UK curriculum)
-const WORD_LIST = [
+// Years 3-4 spelling words (UK national curriculum statutory list)
+const YEAR_3_4_WORDS = [
     "accident", "actually", "address", "answer", "appear", "arrive",
     "believe", "bicycle", "breath", "breathe", "build", "busy",
     "business", "calendar", "caught", "centre", "century", "certain",
@@ -577,6 +668,69 @@ const WORD_LIST = [
     "woman", "women"
 ];
 
+// Year 1: common exception words, days of the week and a few decodable words
+const YEAR_1_WORDS = [
+    "said", "says", "were", "was", "they", "there", "where", "here", "love",
+    "come", "some", "once", "friend", "school", "house", "your", "today",
+    "push", "pull", "full", "ask", "put", "one", "our", "like", "have",
+    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+    "thank", "night", "light", "chip", "shop", "rain", "play", "green"
+];
+
+// Year 2: national curriculum statutory words
+const YEAR_2_WORDS = [
+    "after", "again", "any", "bath", "beautiful", "because", "behind", "both",
+    "break", "busy", "child", "children", "Christmas", "class", "climb",
+    "clothes", "cold", "could", "door", "even", "every", "everybody", "eye",
+    "fast", "father", "find", "floor", "gold", "grass", "great", "hold",
+    "hour", "improve", "kind", "last", "many", "mind", "most", "move", "old",
+    "only", "parents", "pass", "past", "path", "people", "plant", "poor",
+    "pretty", "prove", "steak", "sugar", "sure", "told", "water", "who",
+    "whole", "wild", "would"
+];
+
+// Years 5-6: national curriculum statutory list
+const YEAR_5_6_WORDS = [
+    "accommodate", "accompany", "according", "achieve", "aggressive", "amateur",
+    "ancient", "apparent", "appreciate", "attached", "available", "average",
+    "awkward", "bargain", "bruise", "category", "cemetery", "committee",
+    "communicate", "community", "competition", "conscience", "conscious",
+    "controversy", "convenience", "correspond", "criticise", "curiosity",
+    "definite", "desperate", "determined", "develop", "dictionary",
+    "disastrous", "embarrass", "environment", "equip", "especially",
+    "exaggerate", "excellent", "existence", "explanation", "familiar",
+    "foreign", "forty", "frequently", "government", "guarantee", "harass",
+    "hindrance", "identity", "immediate", "individual", "interfere",
+    "interrupt", "language", "leisure", "lightning", "marvellous",
+    "mischievous", "muscle", "necessary", "neighbour", "nuisance", "occupy",
+    "occur", "opportunity", "parliament", "persuade", "physical", "prejudice",
+    "privilege", "profession", "programme", "pronunciation", "queue",
+    "recognise", "recommend", "relevant", "restaurant", "rhyme", "rhythm",
+    "sacrifice", "secretary", "shoulder", "signature", "sincere", "soldier",
+    "stomach", "sufficient", "suggest", "symbol", "system", "temperature",
+    "thorough", "twelfth", "variety", "vegetable", "vehicle", "yacht"
+];
+
+// Years 3 & 4 share one statutory list, as do Years 5 & 6
+const WORD_LISTS_BY_YEAR = {
+    1: YEAR_1_WORDS,
+    2: YEAR_2_WORDS,
+    3: YEAR_3_4_WORDS,
+    4: YEAR_3_4_WORDS,
+    5: YEAR_5_6_WORDS,
+    6: YEAR_5_6_WORDS
+};
+
+let selectedYear = 4;
+try {
+    const savedYear = parseInt(localStorage.getItem('sausageCatYear'), 10);
+    if (WORD_LISTS_BY_YEAR[savedYear]) selectedYear = savedYear;
+} catch (e) { /* storage unavailable - keep default */ }
+
+function getWordList() {
+    return WORD_LISTS_BY_YEAR[selectedYear] || YEAR_3_4_WORDS;
+}
+
 // Level track definitions (waypoints as [x, y] arrays)
 const LEVELS = [
     {
@@ -587,6 +741,7 @@ const LEVELS = [
         trackColor: "#8f8374",
         trackMarkColor: "rgba(255,255,255,0.22)",
         gateWidth: 80,
+        gateBaddies: 7, // baddies that can reach the gate before it breaks
         waypoints: [
             [-30, 360],
             [180, 360],
@@ -610,6 +765,7 @@ const LEVELS = [
         trackColor: "#caa866",
         trackMarkColor: "rgba(255,255,255,0.28)",
         gateWidth: 170,
+        gateBaddies: 5,
         waypoints: [
             [-30, 325],
             [150, 325],
@@ -631,6 +787,7 @@ const LEVELS = [
         trackColor: "#7b3042",
         trackMarkColor: "rgba(255,215,120,0.42)",
         gateWidth: 124,
+        gateBaddies: 3,
         waypoints: [
             [-30, 325],
             [130, 325],
@@ -699,17 +856,65 @@ function getLevelBackgroundSprite(level) {
     if (!level.backgroundImage) return null;
     if (!levelBackgroundSprites.has(level.backgroundImage)) {
         const sprite = new Image();
+        sprite.onload = () => {
+            // Match the page colour to the artwork's edge so the screen around the game blends in
+            const edge = sampleEdgeColor(sprite);
+            if (edge) {
+                level._edgeColor = edge;
+                if (currentLevel === level && !bgFade) setPageBackground(edge);
+            }
+        };
         sprite.src = level.backgroundImage;
         levelBackgroundSprites.set(level.backgroundImage, sprite);
     }
     return levelBackgroundSprites.get(level.backgroundImage);
 }
 
+// Average colour of the outer ring of an image (same shade as the 8% dark tint drawn over it)
+function sampleEdgeColor(sprite) {
+    try {
+        const w = 48, h = 35;
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const g = c.getContext('2d');
+        g.drawImage(sprite, 0, 0, w, h);
+        const d = g.getImageData(0, 0, w, h).data;
+        let r = 0, gr = 0, b = 0, n = 0;
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                if (x > 1 && x < w - 2 && y > 1 && y < h - 2) continue;
+                const i = (y * w + x) * 4;
+                r += d[i]; gr += d[i + 1]; b += d[i + 2]; n++;
+            }
+        }
+        r = Math.round(r / n * 0.92 + 25 * 0.08);
+        gr = Math.round(gr / n * 0.92 + 31 * 0.08);
+        b = Math.round(b / n * 0.92 + 24 * 0.08);
+        return `rgb(${r}, ${gr}, ${b})`;
+    } catch (e) {
+        return null; // canvas tainted (e.g. opened from file://) - fall back to level.bg
+    }
+}
+
+function levelPageColor(level) {
+    return level._edgeColor || level.bg;
+}
+
+function setPageBackground(color) {
+    document.body.style.backgroundColor = color;
+}
+
 let gameState = 'menu'; // menu, placing, playing, spelling, wavePrep, gameOver
 let currentLevel = null;
 let levelIndex = 0;
 let coins = 25; // starting coins
-let gateHp = GATE_MAX_HP;
+let gateMaxHp = BADDIE_GATE_DAMAGE;
+let gateHp = gateMaxHp;
+
+function resetGate() {
+    gateMaxHp = currentLevel.gateBaddies * BADDIE_GATE_DAMAGE;
+    gateHp = gateMaxHp;
+}
 let waveNum = 0;
 let cats = [];
 let enemies = [];
@@ -730,6 +935,13 @@ let pendingEnterAction = null;
 let startWaveAfterPlacing = false;
 let placingFreeCat = false;
 let draggingCat = null; // for selling cats by dragging
+
+// Celebration state
+let celebrationActive = false; // wave/level interlude running (blocks shop + next wave)
+let celebrationToken = 0;      // bump to cancel any pending celebration timers
+let confetti = [];
+let bgFade = null;             // { from, to, start } while one level's scenery fades into the next
+const CONFETTI_COLORS = ['#FF8C42', '#FFD700', '#FF6B6B', '#4ECDC4', '#7BC96F', '#9B59B6', '#5B8CC4', '#ffffff'];
 
 // Track path precomputed
 let trackSegments = [];
@@ -824,7 +1036,7 @@ function drawTrack() {
     // Castle gate at the end of the track
     const gx = wp[wp.length-1][0];
     const gy = wp[wp.length-1][1];
-    const gatePercent = gateHp / GATE_MAX_HP;
+    const gatePercent = gateHp / gateMaxHp;
     const gateColor = gatePercent > 0.5 ? '#27ae60' : gatePercent > 0.2 ? '#f39c12' : '#e74c3c';
 
     if (castleGateSprite.complete && castleGateSprite.naturalWidth > 0) {
@@ -1664,15 +1876,21 @@ function drawLuckyCat(x, y, color, size) {
     }
 }
 
-function drawCatByType(x, y, type, color, size) {
+function drawCatByType(x, y, type, color, size, facing = -1) {
+    const mirror = facing < 0 ? -1 : 1; // sprites are drawn facing right; mirror to face left
     const sprite = detailedCatSprites[type];
     if (!sprite || !sprite.complete || sprite.naturalWidth === 0) {
-        // Keep the original canvas characters as a loading fallback.
+        // Keep the original canvas characters as a loading fallback (mirrored to face left too).
+        ctx.save();
+        ctx.translate(x, 0);
+        ctx.scale(mirror, 1);
+        ctx.translate(-x, 0);
         if (type === 'sword') drawSwordCat(x, y, color, size);
         else if (type === 'royal') drawRoyalCat(x, y, color, size);
         else if (type === 'claw') drawClawCat(x, y, color, size);
         else if (type === 'lucky') drawLuckyCat(x, y, color, size);
         else drawCat(x, y, color, size);
+        ctx.restore();
         return;
     }
 
@@ -1688,6 +1906,7 @@ function drawCatByType(x, y, type, color, size) {
 
     ctx.save();
     ctx.translate(x, centreY);
+    ctx.scale(mirror, 1);
     if (color === '#999') {
         ctx.filter = 'grayscale(1)';
     } else if (color === '#e74c3c') {
@@ -1890,8 +2109,36 @@ function addCat(x, y) {
         color: info.color,
         range: info.range,
         fireRate: info.fireRate,
-        damage: info.damage
+        damage: info.damage,
+        facing: -1,       // -1 = facing left (default, towards incoming enemies), 1 = facing right
+        faceTarget: null  // enemy the cat is currently turned towards
     });
+}
+
+// Turn the cat towards the enemy it is dealing with. It keeps facing that enemy until the
+// enemy leaves range (or dies), then goes back to its default left-facing guard stance.
+function updateCatFacing(cat) {
+    const range = cat.range || CAT_RANGE;
+    const inRange = (e) => {
+        if (!e || e.dead) return false;
+        const dx = e.x - cat.x, dy = e.y - cat.y;
+        return Math.sqrt(dx * dx + dy * dy) <= range;
+    };
+    if (!inRange(cat.faceTarget)) {
+        cat.faceTarget = null;
+        let bestDist = Infinity;
+        for (const e of enemies) {
+            if (!inRange(e)) continue;
+            const d = Math.hypot(e.x - cat.x, e.y - cat.y);
+            if (d < bestDist) { bestDist = d; cat.faceTarget = e; }
+        }
+    }
+    if (!cat.faceTarget) {
+        cat.facing = -1;
+        return;
+    }
+    const dx = cat.faceTarget.x - cat.x;
+    if (Math.abs(dx) > 8) cat.facing = dx > 0 ? 1 : -1; // ignore near-vertical so cats don't flicker
 }
 
 function spawnEnemy(hp, type) {
@@ -1955,10 +2202,10 @@ function update(dt) {
         // Reached end?
         if (enemy.distance >= trackTotalLength) {
             // Deal damage to gate
-            gateHp = Math.max(0, gateHp - enemy.hp);
-            // Rider also deals damage
+            gateHp = Math.max(0, gateHp - BADDIE_GATE_DAMAGE);
+            // A mounted rider is a second baddie reaching the gate
             if (enemy.rider) {
-                gateHp = Math.max(0, gateHp - enemy.rider.hp);
+                gateHp = Math.max(0, gateHp - BADDIE_GATE_DAMAGE);
             }
             spawnExplosion(enemy.x, enemy.y, 8, '#e74c3c');
             enemy.dead = true;
@@ -1989,6 +2236,7 @@ function update(dt) {
 
     // Cat firing
     for (const cat of cats) {
+        updateCatFacing(cat);
         cat.cooldown = Math.max(0, cat.cooldown - adt);
         if (cat.cooldown <= 0) {
             const range = cat.range || CAT_RANGE;
@@ -2069,7 +2317,7 @@ function update(dt) {
 
             if (s.target.hp <= 0) {
                 // Enemy popped!
-                coins += Math.ceil(s.target.maxHp / 3);
+                coins += COINS_PER_KILL;
                 spawnExplosion(s.target.x, s.target.y, 15);
                 s.target.dead = true;
                 // If bulldog had a rider, drop the purple dude off
@@ -2115,18 +2363,10 @@ function update(dt) {
     if (waveActive && waveEnemiesLeft.length === 0 && enemies.length === 0) {
         waveActive = false;
         freeSpellAvailable = true;
-        // Check level complete
         if (waveNum >= WAVES_PER_LEVEL) {
-            if (levelIndex < LEVELS.length - 1) {
-                gameState = 'wavePrep';
-                showLevelCompleteModal();
-            } else {
-                gameState = 'gameOver';
-                showVictoryModal();
-            }
+            startLevelCelebration();
         } else {
-            // Auto-start spelling for next wave
-            startSpellingRound();
+            startWaveCelebration();
         }
     }
 
@@ -2141,6 +2381,16 @@ function render() {
     if (!currentLevel) {
         ctx.fillStyle = '#4a7c3f';
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        return;
+    }
+
+    if (bgFade) {
+        // Level finished: dissolve this level's scenery into the next one
+        const t = Math.min(1, (performance.now() - bgFade.start) / BG_FADE_MS);
+        const eased = t * t * (3 - 2 * t);
+        drawLevelBackdrop(bgFade.from, 1);
+        drawLevelBackdrop(bgFade.to, eased);
+        drawConfetti();
         return;
     }
 
@@ -2170,7 +2420,7 @@ function render() {
     // Draw cats
     for (const cat of cats) {
         drawRangeCircle(cat.x, cat.y, cat.range);
-        drawCatByType(cat.x, cat.y, cat.type, cat.color, 34);
+        drawCatByType(cat.x, cat.y, cat.type, cat.color, 34, cat.facing);
     }
 
     // Draw enemies
@@ -2194,6 +2444,8 @@ function render() {
         drawProjectile(s.x, s.y, s.angle, s.isSword, s.projectileType);
     }
 
+    drawConfetti();
+
     // Placement preview
     drawPlacementPreview();
 }
@@ -2203,6 +2455,7 @@ function gameLoop(timestamp) {
     lastTime = timestamp;
 
     update(dt);
+    if (celebrationActive || confetti.length) updateAmbientEffects(dt);
     render();
     requestAnimationFrame(gameLoop);
 }
@@ -2213,7 +2466,9 @@ function gameLoop(timestamp) {
 
 function updateHUD() {
     if (coins > peakCoins) peakCoins = coins;
-    document.getElementById('coinDisplay').textContent = `Coins: ${coins}`;
+    const coinBox = document.getElementById('coinDisplay');
+    coinBox.textContent = `Coins: ${coins}`;
+    coinBox.classList.toggle('negative', coins < 0);
     document.getElementById('waveDisplay').textContent = `${currentLevel.name}: ${currentLevel.sceneName} - ${waveNum}/${WAVES_PER_LEVEL}`;
     document.getElementById('gateDisplay').textContent = `Gate: ${gateHp} HP`;
     updateShopButtons();
@@ -2222,7 +2477,7 @@ function updateHUD() {
 function renderCatShelf() {
     const shelf = document.getElementById('catShelf');
     if (!shelf) return;
-    const hideShelf = placingCat || gameState === 'spelling' || draggingCat;
+    const hideShelf = placingCat || gameState === 'spelling' || celebrationActive || draggingCat;
     shelf.style.display = hideShelf ? 'none' : 'flex';
     if (hideShelf) return;
 
@@ -2257,7 +2512,7 @@ function updateShopButtons() {
     const isPlacingFree = placingCat && (placingFreeCat || placingFreeCats > 0);
     // Show start wave button when not in a wave, not spelling, not placing a free cat, not dragging
     if (waveBtn) {
-        waveBtn.classList.toggle('hidden', waveActive || gameState === 'spelling' || isPlacingFree || draggingCat);
+        waveBtn.classList.toggle('hidden', waveActive || gameState === 'spelling' || celebrationActive || isPlacingFree || draggingCat);
     }
 }
 
@@ -2283,6 +2538,8 @@ function hideModal() {
 }
 
 function showStartScreen() {
+    cancelCelebration();
+    setPageBackground('#15192b');
     showModal(`
         <div class="launch-screen">
             <picture>
@@ -2304,18 +2561,44 @@ function showStartScreen() {
                         <span>Defend every level</span>
                     </div>
                 </div>
-                <button class="launch-button" onclick="startLevel(0)">Start Game</button>
+                <button class="launch-button" onclick="showYearPicker()">Start Game</button>
             </div>
         </div>
     `, 'start-modal', 'launch-overlay');
 }
 
+function showYearPicker() {
+    const screen = document.querySelector('.launch-screen');
+    if (!screen) return;
+    const buttons = [1, 2, 3, 4, 5, 6].map(y =>
+        `<button class="year-btn${y === selectedYear ? ' selected' : ''}" onclick="chooseYear(${y})">Year ${y}</button>`
+    ).join('');
+    screen.insertAdjacentHTML('beforeend', `
+        <div class="year-picker-layer">
+            <div class="year-card">
+                <h2>What year are you in?</h2>
+                <p>We'll pick spelling words to match.</p>
+                <div class="year-grid">${buttons}</div>
+            </div>
+        </div>
+    `);
+    pendingEnterAction = () => chooseYear(selectedYear);
+}
+
+function chooseYear(year) {
+    selectedYear = year;
+    try { localStorage.setItem('sausageCatYear', String(year)); } catch (e) { /* ignore */ }
+    pendingEnterAction = null;
+    startLevel(0);
+}
+
 function showSpellingModal() {
     // Pick a word not recently used
-    let available = WORD_LIST.filter(w => !wordsUsed.includes(w));
+    const wordList = getWordList();
+    let available = wordList.filter(w => !wordsUsed.includes(w));
     if (available.length === 0) {
         wordsUsed = [];
-        available = [...WORD_LIST];
+        available = [...wordList];
     }
     const word = available[Math.floor(Math.random() * available.length)];
     wordsUsed.push(word);
@@ -2351,7 +2634,7 @@ function renderSpellingPhase2(word) {
     }
 
     const clueInfo = cluesLeft > 0
-        ? `<p style="font-size:0.85em;color:#888;">Tap a ? for a clue (${cluesLeft} left, costs 5 coins each)</p>`
+        ? `<p style="font-size:0.85em;color:#888;">Tap a ? for a clue (${cluesLeft} left, costs ${CLUE_COST} coins each)</p>`
         : `<p style="font-size:0.85em;color:#999;">No clues left</p>`;
 
     showModal(`
@@ -2387,7 +2670,7 @@ function useClue(word, clickedIndex) {
     const idx = unrevealed[Math.floor(Math.random() * unrevealed.length)];
     clueRevealed[idx] = true;
     cluesUsed++;
-    coins = Math.max(0, coins - 5);
+    coins -= CLUE_COST;
     updateHUD();
     // Save current input value before re-rendering
     const currentInput = document.getElementById('spellingInput');
@@ -2406,23 +2689,32 @@ function checkSpelling(correctWord) {
     const correct = attempt === correctWord.toLowerCase();
 
     if (correct) {
-        coins += 50;
+        coins += CORRECT_REWARD;
         updateHUD();
+        const nextStep = coins < 0
+            ? `<p style="color:#e74c3c"><strong>You're ${-coins} coins in debt</strong>, so there's no shopping time - here comes the wave! Drag a cat to the sell zone to climb back out.</p>`
+            : `<p>Choose a cat from the shelf, then start the wave!</p>`;
         showModal(`
             <div class="result-icon">&#127881;</div>
-            <h2 style="color: #27ae60">Correct! +50 coins!</h2>
+            <h2 style="color: #27ae60">Correct! +${CORRECT_REWARD} coins!</h2>
             <p><strong>${correctWord}</strong> - well done!</p>
-            <p>Choose a cat from the shelf, then start the wave!</p>
+            ${nextStep}
             <button class="btn-success" onclick="onSpellingSkipPlace()">OK!</button>
         `);
         pendingEnterAction = onSpellingSkipPlace;
     } else {
+        coins -= WRONG_PENALTY;
+        updateHUD();
+        const balance = coins < 0 ? `You're ${-coins} coins in debt.` : `You have ${coins} coins left.`;
+        const nextStep = (waveNum === 0 && coins >= 0)
+            ? `Time to shop before the first wave!`
+            : `No shopping time - here comes the wave!`;
         showModal(`
             <div class="result-icon">&#128557;</div>
-            <h2 style="color: #e74c3c">Not quite!</h2>
+            <h2 style="color: #e74c3c">Not quite! -${WRONG_PENALTY} coins</h2>
             <p>The word was: <strong>${correctWord}</strong></p>
             <p>You wrote: <strong>${attempt || '(nothing)'}</strong></p>
-            <p>No free cat this time — here comes the wave!</p>
+            <p>${balance} ${nextStep}</p>
             <button class="btn-danger" onclick="onSpellingWrong()">OK!</button>
         `);
         pendingEnterAction = onSpellingWrong;
@@ -2430,9 +2722,14 @@ function checkSpelling(correctWord) {
 }
 
 function onSpellingSkipPlace() {
-    // Go to wavePrep so player can buy cats from the shelf, then start wave
     pendingEnterAction = null;
     hideModal();
+    // In debt: no time to shop, the wave starts straight away
+    if (coins < 0) {
+        startNextWave();
+        return;
+    }
+    // Go to wavePrep so player can buy cats from the shelf, then start wave
     gameState = 'wavePrep';
     updateShopButtons();
 }
@@ -2440,24 +2737,152 @@ function onSpellingSkipPlace() {
 function onSpellingWrong() {
     pendingEnterAction = null;
     hideModal();
-    // No free cat — just start the wave with what you have
+    // Before a level's first wave there's nothing to rush: let them shop with what's left
+    if (waveNum === 0 && coins >= 0) {
+        gameState = 'wavePrep';
+        updateShopButtons();
+        return;
+    }
+    // Otherwise no shopping time - the wave starts with what you have
     startNextWave();
 }
 
-function showLevelCompleteModal() {
-    const nextLevel = LEVELS[levelIndex + 1];
-    // Start fetching the next scene while the player reads the level-complete card.
-    getLevelBackgroundSprite(nextLevel);
-    showModal(`
-        <div class="start-screen">
-            <div class="result-icon">&#127775;</div>
-            <h2 style="color: #27ae60">Level Complete!</h2>
-            <p>You cleared <strong>${currentLevel.name}: ${currentLevel.sceneName}</strong>!</p>
-            <p>Next up: <strong>${nextLevel.name}: ${nextLevel.sceneName}</strong></p>
-            <br>
-            <button class="btn-success" onclick="advanceToNextLevel()">Next Level!</button>
-        </div>
-    `);
+// ---- Celebrations ----
+
+function showBanner(title, sub, gold) {
+    const el = document.getElementById('banner');
+    el.innerHTML = `<div class="banner-title${gold ? ' gold' : ''}">${title}</div><div class="banner-sub">${sub}</div>`;
+    el.classList.remove('hidden');
+}
+
+function hideBanner() {
+    document.getElementById('banner').classList.add('hidden');
+}
+
+function spawnConfetti(big) {
+    const count = big ? 220 : 110;
+    for (let i = 0; i < count; i++) {
+        confetti.push({
+            x: Math.random() * CANVAS_W,
+            y: -10 - Math.random() * (big ? 420 : 260),
+            vx: (Math.random() - 0.5) * 70,
+            vy: 140 + Math.random() * 190,
+            rot: Math.random() * Math.PI * 2,
+            vr: (Math.random() - 0.5) * 12,
+            w: 6 + Math.random() * 6,
+            h: 10 + Math.random() * 8,
+            color: CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)]
+        });
+    }
+}
+
+// Runs on real time during a celebration, when the main update loop is paused
+function updateAmbientEffects(dt) {
+    for (const c of confetti) {
+        c.x += (c.vx + Math.sin(c.y / 40 + c.rot) * 30) * dt;
+        c.y += c.vy * dt;
+        c.rot += c.vr * dt;
+    }
+    confetti = confetti.filter(c => c.y < CANVAS_H + 30);
+    // Explosion particles normally move in update(), which is paused during a celebration
+    if (celebrationActive) {
+        for (const p of particles) {
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vx *= (1 - 2 * dt);
+            p.vy *= (1 - 2 * dt);
+            p.life -= p.decay * dt;
+        }
+        particles = particles.filter(p => p.life > 0);
+    }
+}
+
+function drawConfetti() {
+    for (const c of confetti) {
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.rotate(c.rot);
+        ctx.fillStyle = c.color;
+        ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+        ctx.restore();
+    }
+}
+
+// Draws a level's scenery at the given opacity (image if loaded, else its flat colour)
+function drawLevelBackdrop(level, alpha) {
+    const sprite = getLevelBackgroundSprite(level);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (sprite && sprite.complete && sprite.naturalWidth > 0) {
+        ctx.drawImage(sprite, 0, 0, CANVAS_W, CANVAS_H);
+        ctx.fillStyle = 'rgba(25, 31, 24, 0.08)';
+    } else {
+        ctx.fillStyle = level.bg;
+    }
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.restore();
+}
+
+function cancelCelebration() {
+    celebrationToken++;
+    celebrationActive = false;
+    bgFade = null;
+    confetti = [];
+    hideBanner();
+}
+
+// Short interlude after each wave, then straight into the next word
+function startWaveCelebration() {
+    cancelCelebration();
+    celebrationActive = true;
+    gameState = 'celebrating';
+    spawnConfetti(false);
+    showBanner(`Wave ${waveNum} of ${WAVES_PER_LEVEL} cleared!`, `${currentLevel.name}: ${currentLevel.sceneName}`);
+    updateShopButtons();
+    const token = celebrationToken;
+    setTimeout(() => {
+        if (token !== celebrationToken) return;
+        celebrationActive = false;
+        hideBanner();
+        if (gameState === 'gameOver') return;
+        startSpellingRound();
+    }, WAVE_CELEBRATION_MS);
+}
+
+// Bigger celebration after wave 10, then the scenery dissolves into the next level
+function startLevelCelebration() {
+    cancelCelebration();
+    celebrationActive = true;
+    gameState = 'celebrating';
+    const isFinal = levelIndex >= LEVELS.length - 1;
+    const nextLevel = isFinal ? null : LEVELS[levelIndex + 1];
+    if (nextLevel) getLevelBackgroundSprite(nextLevel); // start loading the next scene
+    spawnConfetti(true);
+    showBanner(
+        isFinal ? 'You saved the castle!' : 'Level complete!',
+        `${currentLevel.name}: ${currentLevel.sceneName}`,
+        true
+    );
+    updateShopButtons();
+    const token = celebrationToken;
+    setTimeout(() => {
+        if (token !== celebrationToken || gameState === 'gameOver') return;
+        if (isFinal) {
+            celebrationActive = false;
+            hideBanner();
+            gameState = 'gameOver';
+            showVictoryModal();
+            return;
+        }
+        showBanner(`Next: ${nextLevel.name}`, nextLevel.sceneName, true);
+        bgFade = { from: currentLevel, to: nextLevel, start: performance.now() };
+        setPageBackground(levelPageColor(nextLevel));
+        setTimeout(() => {
+            if (token !== celebrationToken || gameState === 'gameOver') return;
+            cancelCelebration();
+            advanceToNextLevel();
+        }, BG_FADE_MS);
+    }, LEVEL_CELEBRATION_MS);
 }
 
 function showVictoryModal() {
@@ -2468,7 +2893,7 @@ function showVictoryModal() {
             <div class="result-icon">&#127942;</div>
             <h2 style="color: #FFD700">You Win!</h2>
             <p>You beat all ${LEVELS.length} levels!</p>
-            <p>Gate HP remaining: ${gateHp}/${GATE_MAX_HP}</p>
+            <p>Gate HP remaining: ${gateHp}/${gateMaxHp}</p>
             <p>Cats placed: ${cats.length}</p>
             <br>
             <button class="btn-primary" onclick="showStartScreen()">Play Again</button>
@@ -2481,12 +2906,7 @@ function advanceToNextLevel() {
     currentLevel = LEVELS[levelIndex];
     computeTrack(currentLevel.waypoints);
 
-    // Refund cats as coins and start fresh on new track
-    let refundTotal = 0;
-    for (const cat of cats) {
-        refundTotal += getSellValue(cat);
-    }
-    const savedCoins = coins + refundTotal;
+    // Clean slate: old cats leave with the old track and coins reset (no carry-over)
     cats = [];
     enemies = [];
     sausages = [];
@@ -2494,7 +2914,10 @@ function advanceToNextLevel() {
     waveNum = 0;
     waveActive = false;
     freeSpellAvailable = true;
-    coins = savedCoins;
+    coins = LEVEL_START_COINS;
+    resetGate(); // each level has its own, fresh gate
+    getLevelBackgroundSprite(currentLevel);
+    setPageBackground(levelPageColor(currentLevel));
 
     hideModal();
     gameState = 'wavePrep';
@@ -2504,8 +2927,9 @@ function advanceToNextLevel() {
         <div class="start-screen">
             <h2>${currentLevel.name}</h2>
             <p><strong>${currentLevel.sceneName}</strong></p>
-            <p>New track! You have <strong>${savedCoins} coins</strong> to buy cats.</p>
-            <p>Your old cats were sold back for coins.</p>
+            <p>New track! You start with <strong>${coins} coins</strong> to buy cats.</p>
+            <p>This gate breaks if <strong>${currentLevel.gateBaddies} baddies</strong> get through!</p>
+            <p>Your old cats have gone home.</p>
             <br>
             <button class="btn-primary" onclick="beginNewLevel()">Let's go!</button>
         </div>
@@ -2520,14 +2944,15 @@ function beginNewLevel() {
 }
 
 function showGameOverModal() {
+    cancelCelebration();
     document.getElementById('hud').classList.add('hidden');
     document.getElementById('shopBar').classList.add('hidden');
     showModal(`
         <div class="game-over">
-            <div class="result-icon">&#128167;</div>
+            <div class="result-icon">&#128546;</div>
             <h2>Gate Destroyed!</h2>
             <p>You survived ${waveNum} wave${waveNum !== 1 ? 's' : ''}!</p>
-            <p>Coins earned: ${coins}</p>
+            <p>You reached <strong>${currentLevel.name}: ${currentLevel.sceneName}</strong>.</p>
             <br>
             <button class="btn-primary" onclick="showStartScreen()">Play Again</button>
         </div>
@@ -2544,8 +2969,10 @@ function startLevel(index) {
     computeTrack(currentLevel.waypoints);
 
     // Reset state
-    coins = 25;
-    gateHp = GATE_MAX_HP;
+    cancelCelebration();
+    pendingEnterAction = null;
+    coins = LEVEL_START_COINS;
+    resetGate();
     waveNum = 0;
     cats = [];
     enemies = [];
@@ -2554,7 +2981,9 @@ function startLevel(index) {
     waveActive = false;
     freeSpellAvailable = true;
     wordsUsed = [];
-    peakCoins = 25; // starting coins
+    peakCoins = LEVEL_START_COINS; // starting coins
+    getLevelBackgroundSprite(currentLevel);
+    setPageBackground(levelPageColor(currentLevel));
 
     hideModal();
     document.getElementById('hud').classList.remove('hidden');
@@ -2569,6 +2998,7 @@ function startLevel(index) {
 function startSpellingRound() {
     gameState = 'spelling';
     showSpellingModal();
+    updateShopButtons();
 }
 
 function startBuyCat(type) {
@@ -2584,7 +3014,7 @@ function startBuyCat(type) {
 }
 
 function startNextWave() {
-    if (waveActive) return;
+    if (waveActive || celebrationActive) return;
     waveNum++;
     const config = getWaveConfig(waveNum);
 
@@ -2631,7 +3061,7 @@ function isInSellZone(y) {
 
 function getSellValue(cat) {
     const info = CAT_TYPE_INFO[cat.type] || CAT_TYPE_INFO.sausage;
-    return Math.floor(info.cost * 0.8);
+    return info.cost; // full refund, so selling a cat always gets you back what you paid
 }
 
 canvas.addEventListener('click', (e) => {
@@ -2835,16 +3265,13 @@ canvas.addEventListener('touchend', (e) => {
 // INIT
 // ============================================================
 
-// Make canvas responsive
+// Scale the whole game (canvas, HUD, shop, modals) to fill the window, keeping its shape.
+// Any leftover space shows the level-coloured page background.
+const MAX_GAME_SCALE = 2;
 function resizeCanvas() {
     const wrapper = document.getElementById('gameWrapper');
-    const maxW = Math.min(window.innerWidth - 20, 900);
-    const maxH = Math.min(window.innerHeight - 20, 650);
-    const scale = Math.min(maxW / 900, maxH / 650);
-    wrapper.style.width = (900 * scale) + 'px';
-    wrapper.style.height = (650 * scale) + 'px';
-    canvas.style.width = (900 * scale) + 'px';
-    canvas.style.height = (650 * scale) + 'px';
+    const scale = Math.min(window.innerWidth / CANVAS_W, window.innerHeight / CANVAS_H, MAX_GAME_SCALE);
+    wrapper.style.transform = `scale(${scale})`;
 }
 
 window.addEventListener('resize', resizeCanvas);
