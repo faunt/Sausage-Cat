@@ -3061,7 +3061,7 @@ function isInSellZone(y) {
 
 function getSellValue(cat) {
     const info = CAT_TYPE_INFO[cat.type] || CAT_TYPE_INFO.sausage;
-    return Math.floor(info.cost * 0.8);
+    return info.cost; // full refund, so selling a cat always gets you back what you paid
 }
 
 canvas.addEventListener('click', (e) => {
